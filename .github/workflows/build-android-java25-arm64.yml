@@ -1,0 +1,69 @@
+name: Build Android Java 25 ARM64 (experimental)
+
+# Manual only. This is intentionally separate from the launcher's regular CI.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android-jre25:
+    name: OpenJDK 25 Android AArch64
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            autoconf python3 python-is-python3 unzip zip cmake make \
+            systemtap-sdt-dev libxtst-dev libasound2-dev libelf-dev \
+            libfontconfig1-dev libx11-dev libxext-dev libxrandr-dev \
+            libxrender-dev libxt-dev
+
+      - name: Set up Java 25 (boot JDK)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Fetch Android OpenJDK build scripts
+        run: |
+          git clone --depth 1 https://github.com/MDTCopper/android-openjdk.git android-openjdk
+          echo "Build scripts revision: $(git -C android-openjdk rev-parse HEAD)"
+
+      - name: Cross-compile JRE 25 for Android ARM64
+        working-directory: android-openjdk
+        env:
+          TARGET_VERSION: '25'
+          CI: 'true'
+        run: bash 1_ci_build_arch_aarch64.sh
+
+      - name: Inspect result and archive layout
+        working-directory: android-openjdk
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(jre25-arm64-*-release.tar.xz)
+          if (( ${#archives[@]} != 1 )); then
+            echo "Expected exactly one JRE 25 arm64 release archive, got ${#archives[@]}"
+            exit 1
+          fi
+          echo "Archive: ${archives[0]}"
+          tar -tJf "${archives[0]}" | head -40 || true
+          for path in ./bin/java ./lib/modules; do
+            tar -tJf "${archives[0]}" | grep -Fxq "${path}" || {
+              echo "Missing expected runtime file: ${path}"
+              exit 1
+            }
+          done
+
+      - name: Upload Android ARM64 JRE 25
+        uses: actions/upload-artifact@v4
+        with:
+          name: java25-android-arm64-pojav-test
+          path: android-openjdk/jre25-arm64-*-release.tar.xz
+          if-no-files-found: error
+          retention-days: 7
